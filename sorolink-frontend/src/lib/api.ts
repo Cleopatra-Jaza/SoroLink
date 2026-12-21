@@ -417,6 +417,117 @@ export function parseReportJson(jsonText: string, maxBytes = MAX_REPORT_FILE_BYT
   return parsed;
 }
 
+/**
+ * Issue #277: a safe, structured preview of an imported report file --
+ * built only from primitive fields already validated by parseReportJson(),
+ * never from raw/untrusted text, so it can be rendered directly without
+ * risk of injecting markup from the file's contents. Either `report` (on
+ * success) or `error` (on failure) is set, never both.
+ */
+export interface ReportImportPreview {
+  filename: string;
+  valid: boolean;
+  error?: string;
+  summary?: {
+    status: RunStatus;
+    scenarioId: string;
+    scenarioVersion: string;
+    stepCount: number;
+    assertionCount: number;
+  };
+}
+
+export function previewReportImport(filename: string, jsonText: string, maxBytes = MAX_REPORT_FILE_BYTES): ReportImportPreview {
+  try {
+    const report = parseReportJson(jsonText, maxBytes);
+    return {
+      filename,
+      valid: true,
+      summary: {
+        status: report.status,
+        scenarioId: report.scenarioId,
+        scenarioVersion: report.scenarioVersion,
+        stepCount: report.steps.length,
+        assertionCount: report.assertions.length,
+      },
+    };
+  } catch (err) {
+    return { filename, valid: false, error: err instanceof Error ? err.message : "Failed to parse the report file." };
+  }
+}
+
+/**
+ * Issue #278: lifecycle-phase-aware history refresh state, modeled as a
+ * pure reducer so it's independently testable from the component. A
+ * failed refresh never clears the prior history or the user's selected
+ * report -- only a successful refresh replaces the history list, and the
+ * error is always dismissible independently of the next refresh attempt.
+ */
+export interface HistoryRefreshState {
+  runs: RunReport[];
+  selectedRunId: string | null;
+  refreshError: string | null;
+}
+
+export type HistoryRefreshAction =
+  | { type: "refresh-success"; runs: RunReport[] }
+  | { type: "refresh-failure"; message: string }
+  | { type: "dismiss-error" }
+  | { type: "select"; runId: string | null };
+
+export function reduceHistoryRefresh(state: HistoryRefreshState, action: HistoryRefreshAction): HistoryRefreshState {
+  switch (action.type) {
+    case "refresh-success":
+      return { ...state, runs: action.runs, refreshError: null };
+    case "refresh-failure":
+      // Selected report and existing history are intentionally untouched.
+      return { ...state, refreshError: action.message };
+    case "dismiss-error":
+      return { ...state, refreshError: null };
+    case "select":
+      return { ...state, selectedRunId: action.runId };
+    default:
+      return state;
+  }
+}
+
+/**
+ * Issue #276: group a report's steps and assertions by run lifecycle
+ * phase, preserving each item's original relative order within its group
+ * and never reordering across groups (so the grouping is purely a display
+ * concern, not a reinterpretation of the data). Every phase is always
+ * present (possibly empty) so a caller can render a stable set of
+ * sections rather than conditionally omitting ones with no items yet.
+ */
+export type ReportLifecyclePhase = "setup" | "execution" | "verification";
+
+export const REPORT_LIFECYCLE_PHASE_LABELS: Record<ReportLifecyclePhase, string> = {
+  setup: "Setup",
+  execution: "Execution",
+  verification: "Verification",
+};
+
+const SETUP_STEP_TYPES = new Set(["changeTrust"]);
+
+function phaseForStep(step: StepResult): ReportLifecyclePhase {
+  return SETUP_STEP_TYPES.has(step.type) ? "setup" : "execution";
+}
+
+export interface GroupedReportSections {
+  setup: StepResult[];
+  execution: StepResult[];
+  verification: AssertionResult[];
+}
+
+export function groupReportSections(report: Pick<RunReport, "steps" | "assertions">): GroupedReportSections {
+  const setup: StepResult[] = [];
+  const execution: StepResult[] = [];
+  for (const step of report.steps) {
+    (phaseForStep(step) === "setup" ? setup : execution).push(step);
+  }
+  return { setup, execution, verification: [...report.assertions] };
+}
+
 export const ERROR_CATEGORY_LABELS: Record<NonNullable<RunReport["error"]>["category"], string> = {
   stellar: "Stellar network failure",
   network: "Network connectivity issue",
