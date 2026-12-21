@@ -7,6 +7,7 @@ The documentation source for the SoroLink project.
 - [MVP specification](./MVP.md)
 - [System architecture](./ARCHITECTURE.md)
 - [Backend API contract](./API.md)
+- [Backend environment variables](./ENVIRONMENT.md)
 - [Scenario format](./SCENARIOS.md)
 - [Terminology glossary](./GLOSSARY.md)
 - [Issued asset payment lifecycle](./LIFECYCLE_ISSUED_ASSET_PAYMENT.md)
