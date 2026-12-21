@@ -6,7 +6,7 @@ no executable code or credentials and are validated before Testnet access.
 
 ## Bundled Scenarios
 
-SoroLink includes 27 bundled scenarios for Testnet integration testing. The
+SoroLink includes 30 bundled scenarios for Testnet integration testing. The
 table below is verified against the fixtures in `sorolink-backend/scenarios/`
 by `node scripts/check-scenario-catalogue.mjs` (run from `sorolink-backend/`).
 
@@ -15,6 +15,7 @@ by `node scripts/check-scenario-catalogue.mjs` (run from `sorolink-backend/`).
 | --- | --- | --- | --- |
 | `account-merge` | `1` | Send all remaining XLM from a source account to a destination and remove the source | Pass; source account no longer exists |
 | `account-missing` | `1.0.0` | Verify a generated, never-funded account is absent on Testnet | Pass; account missing |
+| `auth-required-trustline` | `1` | Issuer sets AUTH_REQUIRED; recipient establishes trustline; issuer authorizes it and sends asset; balance verified | Pass on Testnet |
 | `basic-payment-with-checks` | `1.0.0` | Send XLM and verify both accounts exist | Pass |
 | `clawback-issued-asset` | `1` | Issuer enables AUTH_CLAWBACK_ENABLED_FLAG, sends CLW tokens, claws them back; recipient balance returns to zero | Pass on Testnet |
 | `create-offer` | `1` | Create matching USDC/XLM sell and buy offers and verify trade execution and balance changes | Pass on Testnet |
@@ -22,6 +23,8 @@ by `node scripts/check-scenario-catalogue.mjs` (run from `sorolink-backend/`).
 | `insufficient-xlm-balance` | `1.0.0` | Attempt to send more XLM than available in account | Controlled `op_underfunded` failure |
 | `issued-asset-holder-transfer` | `1.0.0` | Issue 100 TESTUSD to a sender, who transfers 40 to a second holder | Pass |
 | `issued-asset-partial-redemption-transfer` | `1.0.0` | Redeem 30 of 100 TESTUSD, then transfer 20 of the remainder to another holder | Pass; holder balances are 50 and 20 |
+| `issued-asset-payment` | `1.0.0` | Create TESTUSD trustline, issue 100 TESTUSD, verify balance | Pass |
+| `low-reserve-trustline` | `1.0.0` | Attempt to add a trustline when the holder cannot cover the reserve | Controlled `op_low_reserve` failure; trustline remains absent |
 | `minimum-issued-asset-payment` | `1.0.0` | Transfer the smallest issued-asset unit between holders | Pass; sender and recipient balances are exact |
 | `minimum-xlm-payment` | `1.0.0` | Send minimum viable XLM (1 stroop) | Pass |
 | `missing-trustline` | `1.0.0` | Attempt issued-asset payment without recipient trustline | Controlled `op_no_trust` failure |
@@ -132,35 +135,45 @@ assertions:
 
 ## Operations
 
-- `changeTrust`: `id`, `account`, `asset`, and optional positive `limit`.
-- `payment`: `id`, `from`, `to`, `asset`, positive decimal `amount`, and optional
-  `memo` text. The memo is attached to the transaction containing this payment.
-- `manageSellOffer`: `id`, `account`, `sellingAsset`, `buyingAsset`, positive
-  `amount`, and positive `price`.
-- `pathPaymentStrictReceive`: `id`, `from`, `to`, `sendAsset`, `sendMax`,
-  `destAsset`, `destAmount`, and up to five intermediate `path` asset IDs.
-- `pathPaymentStrictSend`: `id`, `from`, `to`, `sendAsset`, `sendAmount`,
-  `destAsset`, `destMin`, and up to five intermediate `path` asset IDs.
+Every step object is closed (`additionalProperties: false`): unknown fields are
+rejected. `id` matches `^[a-z][a-z0-9-]{0,63}$` and must be unique across steps;
+`fund-accounts` is reserved. Account and asset fields must reference IDs
+declared in the same definition. Amounts are decimal strings with at most seven
+fractional digits and must fit Stellar's signed 64-bit stroop range.
 
-Amounts are strings with at most seven fractional digits and must fit Stellar's
-signed 64-bit stroop range.
+| Step `type` | Required fields | Optional fields | Example fixture | Validation rules |
+| --- | --- | --- | --- | --- |
+| `changeTrust` | `id`, `type`, `account`, `asset` | `limit` (non-negative amount) | [`trustline-limit-exact.yaml`](../sorolink-backend/scenarios/trustline-limit-exact.yaml) | `account` and `asset` must exist; `asset` must not be native XLM; `limit` is a non-negative decimal string |
+| `payment` | `id`, `type`, `from`, `to`, `asset`, `amount` (positive) | `memo` (text, 1–28 UTF-8 bytes) | [`xlm-payment.yaml`](../sorolink-backend/scenarios/xlm-payment.yaml), [`payment-with-memo.yaml`](../sorolink-backend/scenarios/payment-with-memo.yaml) | `from`, `to`, `asset` must exist; `amount` is a positive decimal string; `memo` must be valid Unicode without control characters and at most 28 UTF-8 bytes |
+| `manageSellOffer` | `id`, `type`, `account`, `sellingAsset`, `buyingAsset`, `amount` (positive), `price` (positive) | — | [`create-offer.yaml`](../sorolink-backend/scenarios/create-offer.yaml) | `account`, `sellingAsset`, `buyingAsset` must exist; `sellingAsset` and `buyingAsset` must differ; `amount` and `price` are positive decimal strings |
+| `pathPaymentStrictReceive` | `id`, `type`, `from`, `to`, `sendAsset`, `sendMax` (positive), `destAsset`, `destAmount` (positive), `path` (array, max 5) | — | [`path-payment.yaml`](../sorolink-backend/scenarios/path-payment.yaml) | `from`, `to`, `sendAsset`, `destAsset` must exist; `sendAsset` and `destAsset` must differ; `path` entries must exist, be unique, and be intermediate assets only |
+| `pathPaymentStrictSend` | `id`, `type`, `from`, `to`, `sendAsset`, `sendAmount` (positive), `destAsset`, `destMin` (positive), `path` (array, max 5) | — | [`path-payment.yaml`](../sorolink-backend/scenarios/path-payment.yaml) | Same reference and `path` rules as `pathPaymentStrictReceive` |
+| `createAccount` | `id`, `type`, `account` | — | [`unfunded-destination.yaml`](../sorolink-backend/scenarios/unfunded-destination.yaml) | `account` must exist |
 
 ## Assertions
 
-- `balanceEquals(account, asset, amount)`
-- `balanceChangedBy(account, asset, amount)`; signed deltas are supported
-- `stepSucceeded(step)`
-- `stepFailedWith(step, transactionCode, operationCodes)`; the complete
-  normalized transaction and operation-code sequence must match exactly
-- `trustlineExists(account, asset)`
-- `trustlineMissing(account, asset)`
-- `transactionConfirmed(step)`
-- `transactionMemoEquals(step, memo)`: targets a payment step and reads its
-  successful transaction from Horizon by the submitted transaction hash. Reports
-  contain the expected and actual bounded text; absent, non-text, malformed, or
-  oversized memo evidence produces `actual: null` and fails the assertion.
-  Lookup failures use the normal bounded, sanitized network-error path.
-- `accountExists(account)`
+Every assertion object is closed (`additionalProperties: false`). At least one
+assertion is required and at most 20 are allowed. Account, asset, and step
+fields must reference IDs declared in the same definition.
+
+| Assertion `type` | Required fields | Optional fields | Example fixture | Validation rules |
+| --- | --- | --- | --- | --- |
+| `balanceEquals` | `type`, `account`, `asset`, `amount` (non-negative) | — | [`xlm-payment.yaml`](../sorolink-backend/scenarios/xlm-payment.yaml) | `account` and `asset` must exist; `amount` is a non-negative decimal string |
+| `balanceChangedBy` | `type`, `account`, `asset`, `amount` (signed) | — | [`xlm-payment.yaml`](../sorolink-backend/scenarios/xlm-payment.yaml) | `account` and `asset` must exist; `amount` is a signed decimal string |
+| `stepSucceeded` | `type`, `step` | — | [`xlm-payment.yaml`](../sorolink-backend/scenarios/xlm-payment.yaml) | `step` must exist |
+| `transactionConfirmed` | `type`, `step` | — | [`xlm-payment.yaml`](../sorolink-backend/scenarios/xlm-payment.yaml) | `step` must exist |
+| `stepFailedWith` | `type`, `step`, `transactionCode`, `operationCodes` (array, 0–100) | — | [`missing-trustline.yaml`](../sorolink-backend/scenarios/missing-trustline.yaml) | `step` must exist; codes match `^[a-z][a-z0-9_]{0,63}$`; the complete normalized transaction and operation-code sequence must match exactly |
+| `trustlineExists` | `type`, `account`, `asset` | — | [`issued-asset-payment.yaml`](../sorolink-backend/scenarios/issued-asset-payment.yaml) | `account` and `asset` must exist; `asset` must not be native XLM |
+| `trustlineMissing` | `type`, `account`, `asset` | — | [`missing-trustline.yaml`](../sorolink-backend/scenarios/missing-trustline.yaml) | `account` and `asset` must exist; `asset` must not be native XLM |
+| `trustlineLimitEquals` | `type`, `account`, `asset`, `limit` (positive) | — | [`trustline-limit-exact.yaml`](../sorolink-backend/scenarios/trustline-limit-exact.yaml) | `account` and `asset` must exist; `asset` must not be native XLM; `limit` is a positive decimal string |
+| `accountExists` | `type`, `account` | — | [`xlm-payment.yaml`](../sorolink-backend/scenarios/xlm-payment.yaml) | `account` must exist |
+| `accountMissing` | `type`, `account` | — | [`unfunded-destination.yaml`](../sorolink-backend/scenarios/unfunded-destination.yaml) | `account` must exist |
+| `transactionMemoEquals` | `type`, `step`, `memo` (text, 1–28 UTF-8 bytes) | — | [`payment-with-memo.yaml`](../sorolink-backend/scenarios/payment-with-memo.yaml) | `step` must exist and target a `payment` step; `memo` must be valid Unicode without control characters and at most 28 UTF-8 bytes. Reads the successful transaction from Horizon by submitted hash; absent, non-text, malformed, or oversized memo evidence produces `actual: null` and fails the assertion |
+| `feeAwareNativeBalanceDelta` | `type`, `account`, `asset`, `amount` (signed), `step` | — | [`xlm-payment.yaml`](../sorolink-backend/scenarios/xlm-payment.yaml) | `account`, `asset`, and `step` must exist; `asset` must be the native XLM asset; `amount` is a signed decimal string |
+
+The canonical schema is
+[`sorolink-backend/src/scenario-schema.ts`](../sorolink-backend/src/scenario-schema.ts);
+this matrix must be kept in sync with it.
 
 Reports include explicit `expected` and `actual` values for every assertion,
 plus `scenarioVersion`, `scenarioSchemaVersion`, and a canonical SHA-256

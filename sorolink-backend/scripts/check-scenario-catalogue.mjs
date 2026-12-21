@@ -24,13 +24,21 @@ const TABLE_END = "<!-- scenario-catalogue:end -->";
 
 function readFixtureMeta(file) {
   const content = readFileSync(resolve(scenariosDir, file), "utf8");
-  const idMatch = content.match(/^id:\s*(.+)$/m);
-  const versionMatch = content.match(/^version:\s*(.+)$/m);
-  if (!idMatch || !versionMatch) {
+  let id;
+  let version;
+  if (file.endsWith(".json")) {
+    const fixture = JSON.parse(content);
+    id = fixture.id;
+    version = fixture.version;
+  } else {
+    const idMatch = content.match(/^id:\s*(.+)$/m);
+    const versionMatch = content.match(/^version:\s*(.+)$/m);
+    id = idMatch?.[1]?.trim().replace(/^["']|["']$/g, "");
+    version = versionMatch?.[1]?.trim().replace(/^["']|["']$/g, "");
+  }
+  if (typeof id !== "string" || !id || typeof version !== "string" || !version) {
     throw new Error(`Fixture ${file} is missing an id or version field`);
   }
-  const id = idMatch[1].trim().replace(/^["']|["']$/g, "");
-  const version = versionMatch[1].trim().replace(/^["']|["']$/g, "");
   return { id, version, file };
 }
 

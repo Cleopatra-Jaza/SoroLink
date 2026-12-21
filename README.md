@@ -410,6 +410,8 @@ starts; restart it after changing them.
 | `RATE_LIMIT_MAX` | `120` | Requests per window; integer, `1`-`10000` | Per-IP fixed-window limit for requests other than run creation. All modes. |
 | `RUN_RATE_LIMIT_MAX` | `10` | Requests per window; integer, `1`-`1000` | Per-IP fixed-window limit for run-creation endpoints. All modes. |
 | `RATE_LIMIT_WINDOW_MS` | `60000` | Milliseconds; integer, `1000`-`3600000` | Shared fixed-window duration for both rate limits. All modes. |
+| `TRUSTED_PROXIES` | Unset | Comma-separated IPs, CIDR ranges (not `/0`), `loopback`, `linklocal`, or `uniquelocal` | Proxies whose `X-Forwarded-For` header may set the client IP used for rate limits. Unset ignores forwarding headers. See [RATE_LIMITING.md](sorolink-docs/RATE_LIMITING.md#client-address-and-trusted-proxies). All modes. |
+| `EXPORT_CURSOR_SECRET` | Random per process | String of at least 32 characters | Signs run-export resume cursors. Set the same value on every replica to keep cursors valid across restarts and instances. Used only with persistent run history. |
 | `BODY_LIMIT_BYTES` | `16384` | Bytes; integer, `1024`-`1048576` | Maximum request-body size. All modes. |
 | `SCENARIO_DIRECTORY` | Unset | Directory path; not validated | Optional directory of additional bounded JSON/YAML scenarios, loaded at startup. All modes. |
 | `PERSISTENCE_MODE` | `disabled` | `disabled` or `published` | `published` enables the PostgreSQL scenario catalogue and requires `DATABASE_URL`; startup fails if migrations are not current. |
@@ -439,7 +441,71 @@ Replace credential placeholders with local or provider-managed credentials and
 never commit them. See [`sorolink-backend/.env.example`](sorolink-backend/.env.example)
 and the [persistence guide](sorolink-docs/PERSISTENCE.md) for setup details.
 
-## Development and testing
+## Development
+
+### Docker Compose
+
+With Docker and Docker Compose v2 installed, start the backend, frontend, and
+PostgreSQL from the repository root. No local Node.js or `.env` file is needed:
+
+```bash
+docker-compose up
+```
+
+If your installation has no `docker-compose` command, use `docker compose`.
+
+| Service | Address | Notes |
+| --- | --- | --- |
+| Frontend | [localhost:3000](http://localhost:3000) | Reaches the backend at `http://backend:3001` on the Compose network |
+| Backend | [localhost:3001](http://localhost:3001/health) | Runs with `PERSISTENCE_MODE=published` |
+| PostgreSQL | `postgres:5432` on the Compose network | Not published to the host |
+
+A one-shot `migrate` service applies migrations and loads the bundled scenarios
+before the backend starts. Changes in either `src` directory reload
+automatically. After changing dependencies or other configuration files, rebuild
+with `docker-compose up --build`. After adding a migration or editing a bundled
+scenario, run `docker-compose up` again to apply it.
+
+Stop the stack and delete its database:
+
+```bash
+docker-compose down -v
+```
+
+Omit `-v` to keep the database. The credentials in `docker-compose.yml` are for
+local development only.
+
+#### Local overrides
+
+Compose automatically merges `docker-compose.override.yml` into
+`docker-compose.yml`. Use it for personal settings instead of editing the shared
+file; Git ignores it. For example, to store run reports in PostgreSQL and open
+the database to tools on your machine:
+
+```yaml
+# docker-compose.override.yml
+services:
+  backend:
+    environment:
+      RUN_PERSISTENCE_ENABLED: "true"
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+```
+
+Compose adds `ports` entries to the existing list. To replace a port that is
+already in use, add the `!override` tag (Compose 2.24.4 or newer):
+
+```yaml
+services:
+  frontend:
+    ports: !override
+      - "127.0.0.1:3100:3000"
+```
+
+Run `docker-compose config` to see the merged result.
+
+### Checks
 
 Run the same deterministic checks used by CI:
 

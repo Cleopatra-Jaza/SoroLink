@@ -39,6 +39,7 @@ services.
 |----------|---------|--------|-------|
 | `MAX_STORED_RUNS` | `500` | `10`–`10000` | Hard cap on stored reports. |
 | `RUN_RETENTION_MS` | `3600000` | `60000`–`86400000` | Terminal reports expire after this age. |
+| `IDEMPOTENCY_RETENTION_MS` | `86400000` | `60000`–`2592000000` | How long completed idempotency records are retained. |
 | `RATE_LIMIT_MAX` | `120` | `1`–`10000` | Requests per window per IP. |
 | `RUN_RATE_LIMIT_MAX` | `10` | `1`–`1000` | Run-creation requests per window per IP. |
 | `RATE_LIMIT_WINDOW_MS` | `60000` | `1000`–`3600000` | Shared fixed window for both limits. |
