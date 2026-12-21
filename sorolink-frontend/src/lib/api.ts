@@ -83,7 +83,13 @@ export async function listScenarios(signal?: AbortSignal): Promise<ScenarioSumma
   return data.items;
 }
 
-export function startRun(scenarioId: string, idempotencyKey?: string): Promise<RunReport> {
+/**
+ * Issue #265: an explicit `scenarioVersion` reproduces a run against an
+ * exact immutable published version instead of always running the latest.
+ * Omitted entirely (not sent as undefined) when not selected, matching the
+ * existing default-to-latest behavior.
+ */
+export function startRun(scenarioId: string, idempotencyKey?: string, scenarioVersion?: string): Promise<RunReport> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (idempotencyKey) {
     headers["idempotency-key"] = idempotencyKey;
@@ -91,8 +97,110 @@ export function startRun(scenarioId: string, idempotencyKey?: string): Promise<R
   return request("/api/backend/api/v1/runs", {
     method: "POST",
     headers,
-    body: JSON.stringify({ scenarioId, inputs: {} }),
+    body: JSON.stringify({ scenarioId, inputs: {}, ...(scenarioVersion ? { scenarioVersion } : {}) }),
   }, isRunReport);
+}
+
+export interface ScenarioVersionSummary {
+  version: number;
+  schemaVersion: 1;
+  contentHash: string;
+  createdAt: string;
+}
+
+function isScenarioVersionSummary(value: unknown): value is ScenarioVersionSummary {
+  return isRecord(value)
+    && isNonNegativeInteger(value.version)
+    && value.schemaVersion === 1
+    && isString(value.contentHash)
+    && isString(value.createdAt);
+}
+
+function isScenarioVersionList(value: unknown): value is { items: ScenarioVersionSummary[] } {
+  return isRecord(value) && Array.isArray(value.items) && value.items.every(isScenarioVersionSummary);
+}
+
+/**
+ * Issue #265: list available immutable published versions for a scenario,
+ * so a user can choose one before starting a run. A 503 (no published
+ * persistence configured) or 404 (scenario unknown) must not be treated as
+ * "no versions available" -- callers should surface the thrown ApiError
+ * rather than silently falling back to latest.
+ */
+export async function listScenarioVersions(scenarioId: string, signal?: AbortSignal): Promise<ScenarioVersionSummary[]> {
+  const data = await request(
+    `/api/backend/api/v1/scenarios/${encodeURIComponent(scenarioId)}/versions`,
+    { signal },
+    isScenarioVersionList,
+  );
+  return data.items;
+}
+
+/**
+ * Issue #264: validate a UTC time-range filter before it's applied. Returns
+ * a clear, actionable message for an end-before-start range rather than
+ * silently swapping the bounds or returning no results.
+ */
+export interface TimeRangeFilter {
+  startUtc?: string;
+  endUtc?: string;
+}
+
+export function validateTimeRange(range: TimeRangeFilter): string | null {
+  if (!range.startUtc || !range.endUtc) return null;
+  const start = Date.parse(range.startUtc);
+  const end = Date.parse(range.endUtc);
+  if (Number.isNaN(start) || Number.isNaN(end)) return "Enter a valid date and time for both the start and end of the range.";
+  if (end < start) return "The end of the range must not be before the start.";
+  return null;
+}
+
+/**
+ * Issue #264: filter a run history list to a UTC time window, keyed on
+ * completedAt (falling back to createdAt for runs with no completion
+ * time, e.g. still in progress). An invalid range (end before start) is
+ * never silently applied -- callers must check validateTimeRange() first.
+ */
+export function filterRunsByTimeRange(runs: RunReport[], range: TimeRangeFilter): RunReport[] {
+  if (validateTimeRange(range) !== null) return runs;
+  const startMs = range.startUtc ? Date.parse(range.startUtc) : -Infinity;
+  const endMs = range.endUtc ? Date.parse(range.endUtc) : Infinity;
+  if (!range.startUtc && !range.endUtc) return runs;
+  return runs.filter((run) => {
+    const timestamp = Date.parse(run.completedAt ?? run.createdAt);
+    if (Number.isNaN(timestamp)) return false;
+    return timestamp >= startMs && timestamp <= endMs;
+  });
+}
+
+/**
+ * Issue #266: export run history as CSV via the backend's existing export
+ * endpoint (format=csv). Distinguishes a genuinely empty export (valid
+ * response, zero data rows) from a request failure -- callers must not
+ * treat a thrown ApiError as if it were an empty-but-successful export.
+ */
+export interface CsvExportResult {
+  filename: string;
+  content: string;
+  rowCount: number;
+}
+
+export async function exportRunHistoryCsv(signal?: AbortSignal): Promise<CsvExportResult> {
+  const response = await fetch("/api/backend/api/v1/runs/export?format=csv", { signal, headers: { accept: "text/csv" } });
+  if (!response.ok) {
+    let message = "Failed to export run history.";
+    try {
+      const data = await response.json();
+      if (isRecord(data) && isRecord(data.error) && typeof data.error.message === "string") message = data.error.message;
+    } catch {
+      // Non-JSON error body; keep the generic message.
+    }
+    throw new ApiError(message, "EXPORT_FAILED", response.status);
+  }
+  const content = await response.text();
+  const dispositionFilename = response.headers.get("content-disposition")?.match(/filename="?([^"]+)"?/)?.[1];
+  const rowCount = Math.max(0, content.split(/\r\n|\n/).filter((line) => line.length > 0).length - 1);
+  return { filename: dispositionFilename ?? `sorolink-run-history-${new Date().toISOString().slice(0, 10)}.csv`, content, rowCount };
 }
 
 export function getRun(runId: string, signal?: AbortSignal): Promise<RunReport> {
