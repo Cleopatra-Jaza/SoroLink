@@ -46,6 +46,36 @@ separate fixed-window per-IP limit (`RUN_RATE_LIMIT_MAX`, 10 by default); the
 window is configured by `RATE_LIMIT_WINDOW_MS` (60 seconds by default).
 Rate-limited responses return HTTP 429 and include `Retry-After`.
 
+## Troubleshooting Friendbot and Horizon outages
+
+Failures fall into three layers, each with distinct evidence:
+
+- **Friendbot** — `error.code: "FRIENDBOT_UNAVAILABLE"` on the `fundAccounts`
+  step. The Testnet faucet timed out or refused funding.
+- **Horizon** — `error.code: "HORIZON_UNAVAILABLE"` during account loading,
+  transaction submission, or transaction lookup, after bounded retries.
+- **Local configuration** — `INVALID_REQUEST`, `INVALID_SCENARIO`,
+  `SCENARIO_NOT_FOUND`, or `NETWORK_UNAVAILABLE` before any network call:
+  wrong `STELLAR_HORIZON_URL` / `STELLAR_FRIENDBOT_URL`, missing `.env`, or a
+  bad scenario definition.
+
+Safe status check (no secrets):
+
+```bash
+curl -s http://localhost:3001/health   # {"status":"ok","network":"testnet"}
+curl -s http://localhost:3001/ready    # services.horizon: ready | unavailable
+```
+
+Retry a failed run at most twice with at least 60 seconds between attempts, and
+check [Stellar status](https://status.stellar.org) before assuming a local
+fault. Do not retry validation failures — fix the request first.
+
+When asking for support, include the run ID, the `requestId` from the error
+envelope or `run.failed` log line, the `error.code` and `failedStepId` from the
+report, and the `/health` and `/ready` output. Never include `.env` contents,
+secret keys, or `DATABASE_URL`. Full steps are in
+[../sorolink-docs/TROUBLESHOOTING.md](../sorolink-docs/TROUBLESHOOTING.md).
+
 ## Initial endpoints
 
 - `GET /health`

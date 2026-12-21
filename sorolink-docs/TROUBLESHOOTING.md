@@ -115,6 +115,50 @@ rate-limited, or responding slowly.
 
 ---
 
+### Distinguishing Friendbot, Horizon, and local configuration failures
+
+**Symptom:** A run fails with a network-looking error and you need to know
+whether the Testnet services are down or your local setup is wrong.
+
+**Cause:** Three different layers can fail, and they report different evidence:
+
+| Layer | Typical `error.code` | Where it fails | What it means |
+| --- | --- | --- | --- |
+| Friendbot | `FRIENDBOT_UNAVAILABLE` | `fundAccounts` step | The Testnet faucet timed out or refused the funding request. |
+| Horizon | `HORIZON_UNAVAILABLE` | account loading, transaction submission, or transaction lookup | The Testnet API timed out after bounded retries. |
+| Local configuration | `INVALID_REQUEST`, `INVALID_SCENARIO`, `SCENARIO_NOT_FOUND`, `NETWORK_UNAVAILABLE` | before any network call, or immediately on start | Bad `STELLAR_HORIZON_URL` / `STELLAR_FRIENDBOT_URL`, missing `.env`, wrong port, or an invalid scenario definition. |
+
+**Resolution — safe status check (no secrets):**
+1. Check the backend itself: `curl -s http://localhost:3001/health` should
+   return `{"status":"ok","network":"testnet"}`. If it does not, the problem is
+   local (process not running, wrong `PORT`, or wrong `HOST`).
+2. Check dependency readiness: `curl -s http://localhost:3001/ready`. The
+   response reports `services.horizon` and `database` as `ready` or
+   `unavailable`. `horizon: "unavailable"` points at Horizon, not at your code.
+3. Confirm the configured endpoints in `.env` match the Testnet defaults
+   (`STELLAR_HORIZON_URL=https://horizon-testnet.stellar.org`,
+   `STELLAR_FRIENDBOT_URL=https://friendbot.stellar.org`). Never paste `.env`
+   contents, secret keys, or `DATABASE_URL` into an issue or chat.
+4. Check [Stellar status](https://status.stellar.org) for active incidents
+   before assuming a local fault.
+
+**Safe retry procedure:**
+- Retry a failed run at most twice, waiting at least 60 seconds between
+  attempts; Friendbot and Horizon outages are usually brief.
+- Do not retry `INVALID_REQUEST` / `INVALID_SCENARIO` failures — fix the
+  request or scenario definition first.
+- If retries still fail, capture the evidence below instead of retrying in a
+  loop.
+
+**Support evidence:**
+- The run ID from `POST /api/v1/runs` (also in `GET /api/v1/runs/:runId`).
+- The `requestId` from the error envelope (see [API.md](./API.md#error-envelope))
+  or from the structured `run.failed` log line.
+- The `error.code`, `failedStepId`, and `retryable` fields from the run report.
+- The output of `GET /health` and `GET /ready` (these contain no secrets).
+
+---
+
 ### CORS errors — browser console shows "blocked by CORS policy"
 
 **Symptom:** The frontend dashboard fails to reach the backend. The browser
