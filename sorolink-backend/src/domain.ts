@@ -34,7 +34,9 @@ export type ScenarioAssertion =
   | { type: "trustlineExists" | "trustlineMissing"; account: string; asset: string }
   | { type: "trustlineLimitEquals"; account: string; asset: string; limit: string }
   | { type: "accountExists" | "accountMissing"; account: string }
-  | { type: "feeAwareNativeBalanceDelta"; account: string; asset: string; amount: string; step: string };
+  | { type: "feeAwareNativeBalanceDelta"; account: string; asset: string; amount: string; step: string }
+  | { type: "signerWeightEquals"; account: string; signer: string; weight: number }
+  | { type: "thresholdsEqual"; account: string; low: number; medium: number; high: number };
 
 export interface ScenarioDefinition {
   schemaVersion: 1;
