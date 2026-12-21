@@ -46,6 +46,57 @@ separate fixed-window per-IP limit (`RUN_RATE_LIMIT_MAX`, 10 by default); the
 window is configured by `RATE_LIMIT_WINDOW_MS` (60 seconds by default).
 Rate-limited responses return HTTP 429 and include `Retry-After`.
 
+## Operational endpoints and deployment boundaries
+
+These three endpoints have different audiences and must not be exposed the same
+way. All examples below use synthetic hostnames and no credentials.
+
+### `GET /health` — liveness
+
+- Returns `200` with `{"status":"ok","network":"testnet"}`.
+- Pure liveness: it performs **no** dependency I/O (no Horizon, no database).
+- Exempt from rate limiting and from the graceful-shutdown gate, so it stays
+  answerable while the process drains.
+- Safe to expose to a load balancer or uptime monitor. It reveals only that the
+  process is alive and Testnet-only.
+
+### `GET /ready` — readiness
+
+- Probes dependencies: `GET /fee_stats` against Horizon and, in persistence
+  mode, `SELECT 1` against PostgreSQL. Each probe is bounded by
+  `READINESS_TIMEOUT_MS` (3 s by default).
+- Returns `200` with `{"status":"ready",...}` when Horizon is reachable and the
+  database is not unavailable; otherwise `503` with
+  `{"status":"unavailable",...}` and per-service status.
+- Covered by the rate limiter and refused with `503 SERVER_SHUTTING_DOWN` while
+  draining, so orchestrators stop routing new traffic to a draining instance.
+- Expose only to the orchestrator or reverse proxy health checker, not to the
+  public internet: it discloses dependency state.
+
+### `GET /metrics` — opt-in process metrics
+
+- Registered only when `METRICS_ENABLED=true` (default `false`); otherwise the
+  route does not exist and returns `404`.
+- Prometheus text format with process-local counters and gauges (active runs,
+  terminal totals, rejected starts, duration summary, circuit-breaker state).
+- Unauthenticated. Keep it on a private network or restrict it at the reverse
+  proxy to trusted monitoring systems. Do not expose it publicly.
+- Values reset on process restart and are not aggregated across replicas.
+
+### Reverse-proxy exposure
+
+```nginx
+# Synthetic example: only /health is public; /ready and /metrics are internal.
+location = /health  { proxy_pass http://backend:3001; }
+location = /ready   { allow 10.0.0.0/8; deny all; proxy_pass http://backend:3001; }
+location = /metrics { allow 10.0.0.0/8; deny all; proxy_pass http://backend:3001; }
+```
+
+Expected failure behavior: a `503` from `/ready` means the instance should be
+removed from rotation until dependencies recover; a `404` from `/metrics` means
+`METRICS_ENABLED` is not set; a `429` from `/ready` means the per-IP rate limit
+was hit (health checks should use a dedicated internal source address).
+
 ## Initial endpoints
 
 - `GET /health`
