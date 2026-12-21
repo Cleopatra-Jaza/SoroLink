@@ -35,7 +35,7 @@ Benchmark methodology and local results are in [benchmarks/README.md](benchmarks
 The default runner limits each step to 30 seconds, each run to 120 seconds,
 and concurrent execution to two runs. Request rates, in-memory retention, body
 size, and concurrency are configurable through the bounded values documented in
-`.env.example`.
+`.env.example` and the full [environment variable reference](../sorolink-docs/ENVIRONMENT.md).
 
 Run reports are retained in memory for `RUN_RETENTION_MS` (one hour by default),
 with a hard `MAX_STORED_RUNS` limit (500 by default). Expired terminal reports

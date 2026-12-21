@@ -132,6 +132,88 @@ Stellar Testnet      PostgreSQL (optional)
 For deeper technical context, read the
 [architecture documentation](sorolink-docs/ARCHITECTURE.md).
 
+## Developer quick start (clean clone)
+
+Everything below runs from a fresh clone with no credentials and no network
+access to Stellar. Live Testnet execution is opt-in and covered at the end.
+
+### Prerequisites
+
+- Git
+- Node.js 20 or newer (all three workspaces declare `"engines": { "node": ">=20" }`)
+- npm (bundled with Node.js)
+
+### 1. Clone and install every workspace
+
+```bash
+git clone https://github.com/SoroLinkorg/SoroLink.git
+cd SoroLink
+
+npm ci --workspace=sorolink-backend
+npm ci --workspace=sorolink-frontend
+npm ci --workspace=sorolink-cli
+```
+
+The CLI depends on the backend package via `file:../sorolink-backend`, so install
+the backend first.
+
+### 2. Verify the install (deterministic, no network)
+
+```bash
+npm run check
+```
+
+`npm run check` runs the same typecheck, test, and build steps used by CI for
+`sorolink-backend`, `sorolink-frontend`, and `sorolink-cli`. Normal automated
+tests never submit real transactions and make no external network calls.
+
+### 3. Health checks
+
+Start the backend and confirm it is up:
+
+```bash
+cd sorolink-backend
+npm run dev
+```
+
+```bash
+curl http://127.0.0.1:3001/health
+curl http://127.0.0.1:3001/ready
+curl http://127.0.0.1:3001/api/v1/scenarios
+```
+
+Start the frontend in a second terminal and open
+[http://localhost:3000](http://localhost:3000):
+
+```bash
+cd sorolink-frontend
+npm run dev
+```
+
+Build and smoke-check the CLI without touching the network:
+
+```bash
+cd sorolink-cli
+npm run build
+node dist/cli.js list
+```
+
+### 4. Opt-in Testnet execution
+
+> [!WARNING]
+> Live runs fund accounts on Stellar Testnet and require outbound network
+> access. They are never part of `npm run check`. Never use Mainnet or
+> real-value assets.
+
+```bash
+cd sorolink-backend
+RUN_STELLAR_SMOKE=1 npm test -- test/testnet-smoke.test.ts
+```
+
+See the [backend README](sorolink-backend/README.md) for the PowerShell
+equivalent and [sorolink-docs/SCENARIOS.md](sorolink-docs/SCENARIOS.md) for
+scenario definitions.
+
 ## Quick start
 
 > **Windows users:** See [sorolink-docs/WINDOWS_SETUP.md](sorolink-docs/WINDOWS_SETUP.md)
