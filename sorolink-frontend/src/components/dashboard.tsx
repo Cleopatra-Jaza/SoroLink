@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { ApiError, RateLimitError, downloadReport, getRun, getScenario, listScenarios, startRun, type JsonValue, type RunReport, type ScenarioDetail, type ScenarioSummary, type StepResult } from "@/lib/api";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { clearLocalPreferences } from "@/lib/theme";
 
 const terminalStatuses = new Set(["passed", "failed", "cancelled"]);
 const DEFAULT_TAB_TITLE = "SoroLink – Stellar Testing Dashboard";
@@ -165,6 +166,49 @@ const VALID_CATEGORIES = new Set<string>(FILTER_OPTIONS.map((o) => o.key));
 function parseCategory(value: string | null): ScenarioFilter {
   if (value && VALID_CATEGORIES.has(value)) return value as ScenarioFilter;
   return "all";
+}
+
+/** Issue #279: an explicit, confirmed action to clear saved dashboard preferences (theme, favorites). */
+export function ClearPreferencesButton() {
+  const [confirming, setConfirming] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+
+  function handleClick() {
+    if (!confirming) {
+      setConfirming(true);
+      setResult(null);
+      return;
+    }
+    const { cleared, unavailable } = clearLocalPreferences();
+    setConfirming(false);
+    if (unavailable) {
+      setResult("Could not clear preferences: browser storage is unavailable.");
+    } else if (cleared.length === 0) {
+      setResult("No saved preferences to clear.");
+    } else {
+      setResult(`Cleared ${cleared.length} saved preference${cleared.length === 1 ? "" : "s"}. Reload to see defaults.`);
+    }
+  }
+
+  return (
+    <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+      <button
+        type="button"
+        className="run-button run-button--secondary"
+        style={{ padding: "8px 14px", minWidth: "auto", fontSize: "12px" }}
+        onClick={handleClick}
+        onBlur={() => setConfirming(false)}
+        data-testid="clear-preferences-button"
+      >
+        {confirming ? "Confirm: clear preferences?" : "Clear saved preferences"}
+      </button>
+      {result && (
+        <span role="status" aria-live="polite" style={{ fontSize: "12px", color: "var(--muted)" }}>
+          {result}
+        </span>
+      )}
+    </div>
+  );
 }
 
 export function Dashboard({ recentRunsLimit = DEFAULT_RECENT_RUNS_LIMIT }: { recentRunsLimit?: number } = {}) {
@@ -818,6 +862,7 @@ export function Dashboard({ recentRunsLimit = DEFAULT_RECENT_RUNS_LIMIT }: { rec
           <span>sorolink</span>
         </a>
         <div className="topbar-actions">
+          <ClearPreferencesButton />
           <ThemeToggle />
           <a className="docs-link" href="https://developers.stellar.org" target="_blank" rel="noreferrer">Docs <ArrowIcon /></a>
         </div>
