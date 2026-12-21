@@ -138,12 +138,101 @@ returns `409`.
 
 ### `GET /api/v1/runs/export?format=json|csv`
 
-Streams retained reports from persistent run history, oldest first. The `format` query is
-optional and defaults to `json`. JSON is an array of complete run reports. CSV
-has the columns `runId`, `scenarioId`, `status`, `createdAt`, `completedAt`,
-and `durationMs`. Expired reports are omitted according to `RUN_RETENTION_MS`.
-This endpoint requires `RUN_PERSISTENCE_ENABLED=true` with
+Streams all retained reports from persistent run history, oldest first. The
+`format` query is optional and defaults to `json`. JSON is an array of complete
+run reports. CSV has the columns `runId`, `scenarioId`, `status`, `createdAt`,
+`completedAt`, and `durationMs`. Expired reports are omitted according to
+`RUN_RETENTION_MS`. This endpoint requires `RUN_PERSISTENCE_ENABLED=true` with
 `PERSISTENCE_MODE=published`; otherwise it returns `501 PERSISTENCE_REQUIRED`.
+An unrecognised `format` value returns `400 INVALID_REQUEST`.
+
+Response headers:
+
+- `Content-Disposition: attachment; filename=sorolink-runs.<format>`
+- `Content-Type: application/json; charset=utf-8` for `json`,
+  `text/csv; charset=utf-8` for `csv`
+
+#### JSON format (`format=json`)
+
+The body is a JSON array of complete run reports, each conforming to the
+`RunReport` schema published in `GET /openapi.json`
+(`components.schemas.RunReport`, `$id` `https://sorolink.dev/schemas/run-report-v1.json`).
+Required fields on every report: `id`, `scenarioId`, `scenarioVersion`,
+`scenarioSchemaVersion`, `scenarioContentHash`, `network`, `status`,
+`createdAt`, `steps`, `assertions`, `summary`. Amounts inside reports are
+decimal strings, never JSON numbers.
+
+```json
+[
+  {
+    "id": "6e43bd3a-2278-4eaa-901e-f89d733d92e1",
+    "scenarioId": "issued-asset-payment",
+    "scenarioVersion": "1.0.0",
+    "scenarioSchemaVersion": 1,
+    "scenarioContentHash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "network": "testnet",
+    "status": "passed",
+    "createdAt": "2026-08-06T12:00:00.000Z",
+    "completedAt": "2026-08-06T12:00:08.000Z",
+    "expiresAt": "2026-08-06T13:00:08.000Z",
+    "steps": [],
+    "assertions": [],
+    "summary": {
+      "stepsPassed": 4,
+      "stepsFailed": 0,
+      "assertionsPassed": 1,
+      "assertionsFailed": 0,
+      "totalDurationMs": 8000
+    }
+  }
+]
+```
+
+#### CSV format (`format=csv`)
+
+The first line is the header `runId,scenarioId,status,createdAt,completedAt,durationMs`
+followed by `\r\n` (CRLF) line endings. Fields containing `"`, `,`, `\r`, or
+`\n` are quoted with doubled inner quotes. `durationMs` is an integer number of
+milliseconds; all other columns are strings.
+
+```csv
+runId,scenarioId,status,createdAt,completedAt,durationMs
+6e43bd3a-2278-4eaa-901e-f89d733d92e1,issued-asset-payment,passed,2026-08-06T12:00:00.000Z,2026-08-06T12:00:08.000Z,8000
+```
+
+#### Pagination and streaming
+
+The export is not paginated: there is no `limit`/`offset` and no `nextOffset`.
+Rows are read from the store in bounded batches (500 rows per query) ordered by
+`createdAt` ascending, then `runId` ascending, and are written to the response
+as a stream, so the response begins before all rows are read. Use
+`GET /api/v1/runs?limit=&offset=` for paginated reads instead.
+
+#### Retention limits
+
+- `RUN_RETENTION_MS` (default `3600000`, i.e. 1 hour; allowed range
+  `60000`–`86400000`) bounds how long a terminal run is retained.
+- Terminal runs whose `completedAt` is older than the retention window are
+  omitted from the export; active runs (`requested`, `validating`, `running`)
+  are always included.
+- `expiresAt` on a report is a best-effort hint derived from `completedAt` plus
+  `RUN_RETENTION_MS`. It is not a guarantee: the in-memory store may evict
+  terminal runs earlier under capacity pressure, and no run state survives a
+  process restart.
+
+#### Fields that may be absent on active runs
+
+Active runs (`status` of `requested`, `validating`, or `running`) are exported
+too, and on those reports the following are absent:
+
+- `completedAt` — only set once the run reaches a terminal state
+  (`passed`, `failed`, `cancelled`). In CSV the `completedAt` column is empty.
+- `expiresAt` — never present on active runs, since a terminal expiry would be
+  misleading while the run is still in progress.
+- `error` — only present when a run failed.
+- `steps[].transactionHash` and `steps[].ledger` — only present once the step
+  has submitted a transaction.
+- `summary.totalDurationMs` — only meaningful once the run has completed.
 
 | Query | Values | Effect |
 | --- | --- | --- |
