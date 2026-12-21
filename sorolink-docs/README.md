@@ -9,6 +9,7 @@ The documentation source for the SoroLink project.
 - [Backend API contract](./API.md)
 - [Scenario format](./SCENARIOS.md)
 - [Terminology glossary](./GLOSSARY.md)
+- [Dependency license policy](./LICENSE_COMPLIANCE.md)
 - [Issued asset payment lifecycle](./LIFECYCLE_ISSUED_ASSET_PAYMENT.md)
 - [PostgreSQL migration verification runbook](./MIGRATION_VERIFICATION.md)
 - [Contributor backlog](./BACKLOG.md)
