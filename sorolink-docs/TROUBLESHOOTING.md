@@ -194,3 +194,63 @@ does not name the file.
 - Run `npm run check:tokens -- --verbose` if supported, or examine the
   `sorolink-frontend/tokens/` directory for missing or empty files.
 - Compare against the reference in `sorolink-docs/ARCHITECTURE.md`.
+
+---
+
+### Interpreting Stellar error codes in run reports
+
+Run reports carry two layers of error information. Both are safe to share:
+SoroLink never echoes raw Horizon response bodies, and any account material
+(`G…`/`S…` keys) is redacted before a report is stored or returned.
+
+**1. Normalized SoroLink codes (`error.code`, `step.errorCode`)**
+
+A stable, documented `STELLAR_*` code derived from the Horizon result codes.
+Use these for assertions, CI gates, and dashboards — they do not change when
+Horizon wording changes. Examples: `STELLAR_TRUSTLINE_NOT_FOUND`,
+`STELLAR_INSUFFICIENT_BALANCE`, `STELLAR_BAD_SEQUENCE`,
+`STELLAR_TRANSACTION_FAILED`. Non-Stellar failures use the fixed set
+`ASSERTION_FAILED`, `RUN_TIMEOUT`, `STEP_TIMEOUT`, `RUNNER_AT_CAPACITY`,
+`CIRCUIT_OPEN`, `FRIENDBOT_UNAVAILABLE`, `HORIZON_UNAVAILABLE`,
+`NETWORK_UNAVAILABLE`, `RUN_CANCELLED`, `SERVER_SHUTDOWN`, `INTERNAL_ERROR`.
+
+**2. Raw Stellar codes (`stellarTransactionCode`, `stellarOperationCodes`)**
+
+The protocol-level codes exactly as Horizon returned them, kept for
+protocol debugging: a transaction code such as `tx_failed`, `tx_bad_seq`,
+`tx_insufficient_fee`, plus the per-operation codes such as `op_no_trust`,
+`op_underfunded`, `op_line_full`, `op_no_destination`. When an operation code
+is present it takes precedence over the transaction code, because `tx_failed`
+only means "an operation failed".
+
+**Common Testnet failures and safe next steps**
+
+| Normalized code | Raw codes | Safe next step |
+| --- | --- | --- |
+| `STELLAR_TRUSTLINE_NOT_FOUND` | `tx_failed` + `op_no_trust` | Add a `createTrustline` step before the payment; see [SCENARIOS.md](./SCENARIOS.md). |
+| `STELLAR_INSUFFICIENT_BALANCE` | `tx_failed` + `op_underfunded` | Fund the account via Friendbot or lower the amount; amounts stay decimal strings. |
+| `STELLAR_TRUSTLINE_LIMIT_EXCEEDED` | `tx_failed` + `op_line_full` | Raise the trustline limit in the scenario, or reduce the payment amount. |
+| `STELLAR_DESTINATION_NOT_FOUND` | `tx_failed` + `op_no_destination` | Fund the destination first, or send at least 1 XLM to create it. |
+| `STELLAR_BAD_SEQUENCE` | `tx_bad_seq` | Do not reuse keys across concurrent runs; see the sequence conflict section above. |
+| `STELLAR_INSUFFICIENT_FEE` | `tx_insufficient_fee` | Retry — Testnet surge pricing is transient. |
+| `STELLAR_SOURCE_ACCOUNT_NOT_FOUND` | `tx_no_source_account` | Re-fund the account; after a Testnet reset see [TESTNET_RESET_RECOVERY.md](./TESTNET_RESET_RECOVERY.md). |
+
+**Unknown upstream responses**
+
+If Horizon returns a code SoroLink does not recognize (for example from a newer
+protocol version), the report still contains only a bounded, sanitized value:
+the normalized code falls back to `STELLAR_TRANSACTION_FAILED` (or
+`INTERNAL_ERROR` for non-Stellar failures), raw codes are truncated to the
+report schema limits, and no upstream message text, stack trace, or credential
+is copied into the report. Treat such a run as a genuine failure and check the
+[Stellar result code reference](https://developers.stellar.org/docs/data/horizon/api-reference/errors/result-codes/transactions)
+for the raw code.
+
+**Inspecting a report**
+
+```bash
+curl -s http://localhost:3000/runs/<run-id> | jq '.error, .steps[] | select(.status=="failed")'
+```
+
+Use synthetic run IDs and Testnet-only keys in examples; never paste secrets
+into an issue or a report.
